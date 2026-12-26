@@ -23,6 +23,8 @@ export default function ReportsPage() {
   const supabase = useMemo(() => createClient(), [])
   const { userId, user } = useMykundaliAuth()
   const [downloading, setDownloading] = useState(false)
+  const [printing, setPrinting] = useState(false)
+  const [actionError, setActionError] = useState('')
   const [email, setEmail] = useState<string | null>(null)
   const emailInputRef = useRef<HTMLInputElement>(null)
   const [sending, setSending] = useState(false)
@@ -112,6 +114,7 @@ export default function ReportsPage() {
   const handleDownload = async () => {
     if (!report) return
     setDownloading(true)
+    setActionError('')
     try {
       const { downloadFullReportPdf } = await import('@/lib/kundali/pdf-generator')
       await downloadFullReportPdf({
@@ -122,6 +125,7 @@ export default function ReportsPage() {
       })
     } catch (err) {
       console.error('Failed to generate PDF report:', err)
+      setActionError('Could not prepare the report PDF. Please try again.')
     } finally {
       setDownloading(false)
     }
@@ -129,16 +133,27 @@ export default function ReportsPage() {
 
   const handlePrint = async () => {
     if (!report) return
+    const printWindow = window.open('', '_blank')
+    if (!printWindow) {
+      setActionError('Allow pop-ups to open the report for printing.')
+      return
+    }
+
+    setPrinting(true)
+    setActionError('')
     try {
-      const { printFullReportHtml } = await import('@/lib/kundali/pdf-generator')
-      printFullReportHtml({
+      const { printFullReportPdf } = await import('@/lib/kundali/pdf-generator')
+      await printFullReportPdf({
         user,
         profile,
         report,
         grahaAnswers,
-      })
+      }, printWindow)
     } catch (err) {
       console.error('Failed to print full report:', err)
+      setActionError('Could not prepare the report for printing. Please try again.')
+    } finally {
+      setPrinting(false)
     }
   }
 
@@ -240,13 +255,15 @@ export default function ReportsPage() {
               variant="secondary"
               size="lg"
               onClick={handlePrint}
+              loading={printing}
               disabled={!report}
               className="flex-1 flex flex-row items-center justify-center gap-2 whitespace-nowrap"
             >
               <Printer size={16} strokeWidth={1.75} className="shrink-0" />
-              <span>Print</span>
+              <span>{printing ? 'Preparing...' : 'Print'}</span>
             </Button>
           </div>
+          {actionError && <p role="alert" className="mb-6 text-sm text-red-600">{actionError}</p>}
 
           {/* Email */}
           <div className="print:hidden">

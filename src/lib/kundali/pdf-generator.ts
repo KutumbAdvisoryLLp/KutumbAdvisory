@@ -146,7 +146,12 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
   const totalLiabilities = (liabilities.homeLoan || 0) + (liabilities.personalLoan || 0) + (liabilities.vehicleLoan || 0) + (liabilities.creditCard || 0) + (liabilities.otherLoans || 0)
   const netWorth = totalAssets - totalLiabilities
 
-  const insuranceStr = (profile?.existingInsurance ?? []).map(i => `${i.type} (₹${(i.sumInsured || (i as any).coverAmount || 0).toLocaleString("en-IN")})`).join(", ") || "None"
+  const insuranceStr = (profile?.existingInsurance ?? []).map((insurance) => {
+    const legacyCoverAmount = "coverAmount" in insurance && typeof insurance.coverAmount === "number"
+      ? insurance.coverAmount
+      : 0
+    return `${insurance.type} (₹${(insurance.sumInsured || legacyCoverAmount).toLocaleString("en-IN")})`
+  }).join(", ") || "None"
   const childrenStr = (profile?.children ?? []).length > 0 ? profile!.children!.map(c => `${c.name || "Child"} (${c.age || "—"} yrs)`).join(", ") : "No children"
   const goalTimeHorizons = profile?.goalTimeHorizons || {}
   const goalWithHorizon = (goal?: string) => {
@@ -161,7 +166,7 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
   pages.push(`<!DOCTYPE html><html><head><meta charset="UTF-8"><style>* { margin: 0; padding: 0; box-sizing: border-box; } body { background: #ffffff; } .page { width: 210mm; height: 297mm; overflow: hidden; } .cover-img { width: 100%; height: 100%; object-fit: cover; display: block; }</style></head><body><main class="page"><img src="${COVER_IMAGE_BASE64}" alt="Cover" class="cover-img" /></main></body></html>`)
 
   // Page 2: Title & Client Information
-  let p2 = PAGE_2_TEMPLATE
+  const p2 = PAGE_2_TEMPLATE
     .replace('src="assets/kutumb_logo.png"', `src="${PAGE_LOGO_BASE64}"`)
     .replace('src="/report/pagelogo_transparent.png"', `src="${PAGE_LOGO_BASE64}"`)
     .replace('<span class="field-val client-name-val"></span>', `<span class="field-val client-name-val">${clientName}</span>`)
@@ -173,7 +178,7 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
   pages.push(PAGE_3_TEMPLATE)
 
   // Page 4: Family Profile & Net Worth
-  let p4 = PAGE_4_TEMPLATE
+  const p4 = PAGE_4_TEMPLATE
     .replace('<span class="fval family-name-val">—</span>', `<span class="fval family-name-val">${profile?.familyName || "—"}</span>`)
     .replace('<span class="fval primary-member-val">—</span>', `<span class="fval primary-member-val">${profile?.primaryMember?.name || "—"}</span>`)
     .replace('<span class="fval age-val">—</span>', `<span class="fval age-val">${profile?.primaryMember?.age || "—"}</span>`)
@@ -330,7 +335,7 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
   pages.push(p14)
 
   // Page 15: Advisor Observations & Recommendations
-  let p15 = PAGE_15_TEMPLATE
+  const p15 = PAGE_15_TEMPLATE
     .replace('<span class="sign-val sign-date-val"></span>', `<span class="sign-val sign-date-val">${dateStr}</span>`)
     .replace('<span class="sign-val sign-client-val"></span>', `<span class="sign-val sign-client-val">${clientName}</span>`)
 
@@ -345,7 +350,7 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
 async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
   const pagesHtml = buildReportHtmlPages(data)
   const maxPdfBytes = 4_500_000
-  const maxImageBytes = 3_800_000
+  const maxImageBytes = 3_000_000
   const imageByteBudget = Math.floor(maxImageBytes / pagesHtml.length)
 
   const iframe = document.createElement("iframe")
@@ -388,11 +393,7 @@ async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
       )
 
       // Wait for fonts to load in iframe
-      if ((doc as any).fonts && (doc as any).fonts.ready) {
-        try {
-          await (doc as any).fonts.ready
-        } catch (_) {}
-      }
+      await doc.fonts.ready
 
       await new Promise((res) => setTimeout(res, 150))
 
@@ -469,44 +470,18 @@ export async function downloadFullReportPdf(
   pdf.save(fileName)
 }
 
-export function printFullReportHtml(data: ReportPdfData): void {
-  const pagesHtml = buildReportHtmlPages(data)
-  const printWindow = window.open("", "_blank")
-  if (!printWindow) return
-
-  const combinedHtml = `
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <title>Financial Kundali Report — Kutumb Advisory</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-        <style>
-          @media print {
-            body { margin: 0; padding: 0; background: #ffffff; }
-            .page-break { page-break-after: always; break-after: page; }
-          }
-          body { margin: 0; padding: 0; background: #eeeeee; font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-          .report-wrapper { display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 20px 0; }
-          @media print { .report-wrapper { padding: 0; gap: 0; } }
-        </style>
-      </head>
-      <body>
-        <div class="report-wrapper">
-          ${pagesHtml.map((page, idx) => `<div class="${idx < pagesHtml.length - 1 ? "page-break" : ""}">${page}</div>`).join("")}
-        </div>
-        <script>
-          window.onload = () => {
-            setTimeout(() => {
-              window.print();
-            }, 500);
-          };
-        </script>
-      </body>
-    </html>
-  `
-
-  printWindow.document.write(combinedHtml)
-  printWindow.document.close()
+export async function printFullReportPdf(data: ReportPdfData, printWindow: Window): Promise<void> {
+  try {
+    const pdf = await createFullReportPdf(data)
+    const pdfUrl = URL.createObjectURL(pdf.output("blob"))
+    printWindow.addEventListener("pagehide", () => URL.revokeObjectURL(pdfUrl), { once: true })
+    printWindow.onload = () => {
+      printWindow.focus()
+      printWindow.print()
+    }
+    printWindow.location.href = pdfUrl
+  } catch (error) {
+    printWindow.close()
+    throw error
+  }
 }
