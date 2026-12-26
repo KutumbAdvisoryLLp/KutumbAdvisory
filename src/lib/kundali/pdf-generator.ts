@@ -344,6 +344,9 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
 
 async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
   const pagesHtml = buildReportHtmlPages(data)
+  const maxPdfBytes = 4_500_000
+  const maxImageBytes = 3_800_000
+  const imageByteBudget = Math.floor(maxImageBytes / pagesHtml.length)
 
   const iframe = document.createElement("iframe")
   iframe.style.position = "fixed"
@@ -395,7 +398,7 @@ async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
 
       const targetEl = doc.body || doc.documentElement
       const canvas = await html2canvas(targetEl, {
-        scale: 2,
+        scale: 1.25,
         useCORS: true,
         allowTaint: true,
         width: 794,
@@ -406,7 +409,7 @@ async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
         logging: false,
       })
 
-      const imgData = canvas.toDataURL("image/jpeg", 0.95)
+      const imgData = encodeCanvasWithinBudget(canvas, imageByteBudget)
       if (i > 0) {
         pdf.addPage("a4", "portrait")
       }
@@ -414,11 +417,42 @@ async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
       pdf.addImage(imgData, "JPEG", 0, 0, 210, 297, undefined, "FAST")
     }
 
+    const pdfBlob = pdf.output("blob")
+    if (pdfBlob.size >= maxPdfBytes) {
+      throw new Error(`Generated report PDF exceeds the ${maxPdfBytes / 1_000_000} MB size limit.`)
+    }
+
     return pdf
   } finally {
     if (document.body.contains(iframe)) {
       document.body.removeChild(iframe)
     }
+  }
+}
+
+function encodeCanvasWithinBudget(canvas: HTMLCanvasElement, byteBudget: number): string {
+  const qualityLevels = [0.72, 0.62, 0.52, 0.42, 0.34]
+  let currentCanvas = canvas
+
+  while (true) {
+    for (const quality of qualityLevels) {
+      const imageData = currentCanvas.toDataURL("image/jpeg", quality)
+      const base64 = imageData.slice(imageData.indexOf(",") + 1)
+      const byteLength = Math.floor((base64.length * 3) / 4)
+      if (byteLength <= byteBudget) return imageData
+    }
+
+    const smallerCanvas = document.createElement("canvas")
+    smallerCanvas.width = Math.round(currentCanvas.width * 0.85)
+    smallerCanvas.height = Math.round(currentCanvas.height * 0.85)
+    if (smallerCanvas.width < 320 || smallerCanvas.height < 320) {
+      throw new Error("Could not compress a report page to the required size.")
+    }
+
+    const context = smallerCanvas.getContext("2d")
+    if (!context) throw new Error("Could not prepare a compressed report page.")
+    context.drawImage(currentCanvas, 0, 0, smallerCanvas.width, smallerCanvas.height)
+    currentCanvas = smallerCanvas
   }
 }
 
