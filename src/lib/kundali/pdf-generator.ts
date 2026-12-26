@@ -342,7 +342,7 @@ export function buildReportHtmlPages(data: ReportPdfData): string[] {
   return pages
 }
 
-export async function downloadFullReportPdf(data: ReportPdfData, fileName = "Kutumb_Financial_Kundali_Report.pdf"): Promise<void> {
+async function createFullReportPdf(data: ReportPdfData): Promise<jsPDF> {
   const pagesHtml = buildReportHtmlPages(data)
 
   const iframe = document.createElement("iframe")
@@ -414,12 +414,25 @@ export async function downloadFullReportPdf(data: ReportPdfData, fileName = "Kut
       pdf.addImage(imgData, "JPEG", 0, 0, 210, 297, undefined, "FAST")
     }
 
-    pdf.save(fileName)
+    return pdf
   } finally {
     if (document.body.contains(iframe)) {
       document.body.removeChild(iframe)
     }
   }
+}
+
+export async function generateFullReportPdf(data: ReportPdfData): Promise<Blob> {
+  const pdf = await createFullReportPdf(data)
+  return pdf.output("blob")
+}
+
+export async function downloadFullReportPdf(
+  data: ReportPdfData,
+  fileName = "Kutumb_Financial_Kundali_Report.pdf"
+): Promise<void> {
+  const pdf = await createFullReportPdf(data)
+  pdf.save(fileName)
 }
 
 export function printFullReportHtml(data: ReportPdfData): void {

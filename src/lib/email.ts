@@ -378,6 +378,18 @@ export async function sendPaymentConfirmationEmail(
   return result;
 }
 
+export async function sendReportEmail(to: string, pdf: Buffer) {
+  const result = await getResend().emails.send({
+    from: `${FROM_NAME} <${FROM}>`,
+    to,
+    subject: "Your Financial Kundali Report",
+    html: `<p>Your Financial Kundali report is attached to this email.</p><p>With warmth,<br/>The Kutumb Advisory Team</p>`,
+    attachments: [{ filename: "Kutumb_Financial_Kundali_Report.pdf", content: pdf }],
+  });
+  if (!result.error) await logEmailSend(1);
+  return result;
+}
+
 // Internal ops alert — not a customer-facing template, so it's not
 // DB-editable. Used sparingly (business-critical failures only) to avoid
 // spamming the inbox. Silently no-ops if ADMIN_EMAIL isn't configured.

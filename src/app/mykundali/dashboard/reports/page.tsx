@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Download, Printer, Check, TrendingUp, PhoneCall } from 'lucide-react'
 import Button from '@/components/Button'
@@ -23,13 +23,11 @@ export default function ReportsPage() {
   const supabase = useMemo(() => createClient(), [])
   const { userId, user } = useMykundaliAuth()
   const [downloading, setDownloading] = useState(false)
-  const [email, setEmail] = useState('')
-  const [syncedUserEmail, setSyncedUserEmail] = useState<string | undefined>(undefined)
-  if (user?.email && user.email !== syncedUserEmail) {
-    setSyncedUserEmail(user.email)
-    setEmail(user.email)
-  }
+  const [email, setEmail] = useState<string | null>(null)
+  const emailInputRef = useRef<HTMLInputElement>(null)
+  const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
+  const [sendError, setSendError] = useState('')
   const [report, setReport] = useState<ReportData | null>(null)
   const [profile, setProfile] = useState<FamilyProfile | null>(null)
   const [grahaAnswers, setGrahaAnswers] = useState<Record<string, Record<string, string>> | undefined>(undefined)
@@ -76,7 +74,12 @@ export default function ReportsPage() {
 
       if (profileRes.data) {
         const d = profileRes.data
-        const pm = d.primary_member as any
+        const pm = d.primary_member as (FamilyProfile['primaryMember'] & {
+          goalTimeHorizons?: Record<string, string>
+          familyName?: string
+          timeHorizon?: string
+          netWorthWorksheet?: FamilyProfile['netWorthWorksheet']
+        }) | null
         setProfile({
           primaryMember: {
             name: pm?.name ?? '',
@@ -139,9 +142,39 @@ export default function ReportsPage() {
     }
   }
 
-  const handleSendEmail = () => {
-    setSent(true)
-    setTimeout(() => setSent(false), 3000)
+  const handleSendEmail = async () => {
+    if (!report || sending) return
+    setSendError('')
+    setSent(false)
+
+    if (!emailInputRef.current?.checkValidity()) {
+      setSendError('Enter a valid email address.')
+      return
+    }
+
+    setSending(true)
+    try {
+      const { generateFullReportPdf } = await import('@/lib/kundali/pdf-generator')
+      const pdf = await generateFullReportPdf({ user, profile, report, grahaAnswers })
+      const body = new FormData()
+      body.append('email', (email ?? user?.email ?? '').trim())
+      body.append('report', pdf, 'Kutumb_Financial_Kundali_Report.pdf')
+
+      const response = await fetch('/api/mykundali/reports/send', { method: 'POST', body })
+      const result = await response.json()
+      if (!response.ok) {
+        setSendError(result.error ?? 'Could not send the report. Please try again.')
+        return
+      }
+
+      setSent(true)
+      setTimeout(() => setSent(false), 3000)
+    } catch (err) {
+      console.error('Failed to send report email:', err)
+      setSendError('Could not send the report. Please try again.')
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -222,12 +255,25 @@ export default function ReportsPage() {
             </label>
             <div className="flex gap-3">
               <input
+                ref={emailInputRef}
+                id="report-email"
                 type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                value={email ?? user?.email ?? ''}
+                required
+                onChange={(e) => {
+                  setEmail(e.target.value)
+                  setSent(false)
+                  setSendError('')
+                }}
                 className="flex-1 px-4 py-3 rounded-xl border-2 border-slate-lighter bg-white focus:border-gold focus:outline-none transition-colors"
               />
-              <Button showArrow={false} onClick={handleSendEmail} disabled={sent} className="gap-2 shrink-0">
+              <Button
+                showArrow={false}
+                onClick={handleSendEmail}
+                loading={sending}
+                disabled={!report || sent}
+                className="gap-2 shrink-0"
+              >
                 {sent ? (
                   <>
                     <Check size={16} strokeWidth={2} /> Sent
@@ -237,6 +283,8 @@ export default function ReportsPage() {
                 )}
               </Button>
             </div>
+            {sendError && <p role="alert" className="mt-2 text-sm text-red-600">{sendError}</p>}
+            {sent && <p role="status" className="mt-2 text-sm text-green-700">Report email sent successfully.</p>}
           </div>
 
           {/* Expert Advice & SIP Purchase Actions */}
